@@ -75,10 +75,14 @@ export default function InvoiceDetails({ invoice, contact, onClose, token }) {
         return journal.name;
     };
 
+    const [statusMsg, setStatusMsg] = useState(null); // New state for inline feedback
+
+    // ... (inside handlePaymentSubmit)
     const handlePaymentSubmit = async (e) => {
         e.preventDefault();
-        if (submitting) return; // Prevent double-clicks
+        if (submitting) return;
         setSubmitting(true);
+        setStatusMsg(null); // Clear previous messages
         try {
             // Determine if this is a vendor bill or customer invoice
             const isVendorBill = invoice.move_type === 'in_invoice';
@@ -94,11 +98,14 @@ export default function InvoiceDetails({ invoice, contact, onClose, token }) {
                 invoice_id: invoice.id,
                 memo: `Payment for ${isVendorBill ? 'Bill' : 'Invoice'} ${invoice.id.slice(0, 8)}`
             });
-            alert("Payment Registered Successfully!");
-            setShowPaymentModal(false);
-            onClose();
+            setStatusMsg({ type: 'success', text: "Payment Registered Successfully!" });
+            setTimeout(() => {
+                setShowPaymentModal(false);
+                onClose();
+            }, 1000);
         } catch (err) {
-            alert("Payment Failed: " + err.message);
+            console.error("Payment Error:", err);
+            setStatusMsg({ type: 'error', text: "Payment Failed: " + err.message });
         } finally {
             setSubmitting(false);
         }
@@ -248,6 +255,13 @@ export default function InvoiceDetails({ invoice, contact, onClose, token }) {
                     <div className="fixed inset-0 bg-black/60 z-[60] flex items-center justify-center p-4">
                         <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md">
                             <h3 className="text-lg font-bold mb-4">Register Payment</h3>
+                            {
+                                statusMsg && (
+                                    <div className={`p-3 mb-4 rounded text-sm font-bold ${statusMsg.type === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                                        {statusMsg.text}
+                                    </div>
+                                )
+                            }
                             <form onSubmit={handlePaymentSubmit} className="space-y-4">
                                 <div>
                                     <div className="flex justify-between items-center mb-1">
@@ -310,4 +324,4 @@ export default function InvoiceDetails({ invoice, contact, onClose, token }) {
             </div>
         </div>
     );
-}
+};

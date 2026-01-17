@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from . import models, schemas
 from uuid import UUID
+from datetime import datetime
 
 def get_orders(db: Session, tenant_id: UUID):
     return db.query(models.SalesOrder).filter(models.SalesOrder.tenant_id == tenant_id).order_by(models.SalesOrder.created_at.desc()).all()
@@ -47,16 +48,23 @@ def create_order(db: Session, order: schemas.SalesOrderCreate, tenant_id: UUID, 
     db.refresh(db_order)
     return db_order
 
+def log_debug(msg):
+    print(f"DEBUG_SALES: {datetime.now()}: {msg}")
+
 def update_order_state(db: Session, order_id: str, state: str, tenant_id: UUID):
     db_order = get_order(db, order_id, tenant_id)
+    log_debug(f"update_order_state for {order_id} to {state}. Current: {db_order.state if db_order else 'None'}")
+    
     if db_order:
         # Integration: If confirming sale, deduct stock AND create COGS entry
         if state == "sale" and db_order.state != "sale":
+             log_debug("Processing SALE confirmation...")
              from modules.inventory import crud as inv_crud
+             pass
              from modules.inventory import schemas as inv_schemas
              from modules.finance.accounting_models import AccountMove, AccountMoveLine, AccountAccount
              from modules.inventory.models import Product
-             from datetime import date
+             from datetime import date, datetime
              
              # Get a warehouse (Pick first for MVP)
              warehouses = inv_crud.get_warehouses(db, tenant_id)

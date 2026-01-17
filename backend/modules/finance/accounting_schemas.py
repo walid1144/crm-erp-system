@@ -193,10 +193,10 @@ class MoveResponse(MoveBase):
 class PaymentBase(BaseModel):
     date: date
     amount: float
-    payment_type: str = "inbound"  # inbound, outbound
-    partner_type: str = "customer"  # customer, supplier
+    payment_type: Optional[str] = "inbound"  # inbound, outbound
+    partner_type: Optional[str] = "customer"  # customer, supplier
     partner_id: Optional[UUID] = None
-    payment_method: str = "manual"
+    payment_method: Optional[str] = "manual"
     journal_id: Optional[UUID] = None
     memo: Optional[str] = None
 
@@ -222,6 +222,7 @@ class PaymentResponse(PaymentBase):
 class BalanceSheetLine(BaseModel):
     account_code: str
     account_name: str
+    account_name_ar: Optional[str] = None
     balance: float
 
 

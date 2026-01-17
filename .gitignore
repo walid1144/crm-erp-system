@@ -58,3 +58,6 @@ build/
 fix_*.py
 create_*.py
 reset_*.py
+debug_*.py
+*_output.txt
+*.log

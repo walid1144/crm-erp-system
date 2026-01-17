@@ -351,6 +351,7 @@ def ensure_default_account(db: Session, tenant_id: UUID, code: str, name: str, a
 
 
 def create_payment(db: Session, tenant_id: UUID, payment: schemas.PaymentCreate) -> AccountPayment:
+    print(f"DEBUG: create_payment called for tenant {tenant_id}, journal {payment.journal_id}")
     # 1. Generate name
     prefix = "PMT" if payment.payment_type == "inbound" else "PAY"
     year = datetime.now().year
@@ -394,18 +395,46 @@ def create_payment(db: Session, tenant_id: UUID, payment: schemas.PaymentCreate)
 
     # Counterpart Account (Receivable/Payable)
     counterpart_account_id = None
-    if payment.partner_type == 'customer':
-        acc = ensure_default_account(db, tenant_id, '106001', 'Trade Receivables', 'receivable')
-        counterpart_account_id = acc.id
-    else: # supplier
-        acc = ensure_default_account(db, tenant_id, '205001', 'Trade Payables', 'payable')
-        counterpart_account_id = acc.id
+    
+    # 1. Priority: Use Invoice's Account (Prevent Split Balances)
+    if payment.invoice_id:
+        # We need to fetch the invoice to see which AP/AR account was used
+        invoice = get_move(db, tenant_id, payment.invoice_id)
+        if invoice:
+            for line in invoice.lines:
+                # We are looking for the Balance Sheet line (AR/AP), not the P&L line (Revenue/Expense)
+                # Helper: check account type is 'receivable' or 'payable'
+                if line.account.account_type in ['receivable', 'payable']:
+                    counterpart_account_id = line.account_id
+                    break
+    
+    # 2. Priority: Use Partner's Preferred Account
+    if not counterpart_account_id and payment.partner_id:
+        from modules.crm.models import CRMContact
+        partner = db.query(CRMContact).filter(CRMContact.id == payment.partner_id).first()
+        if partner:
+            if payment.partner_type == 'customer' and partner.receivable_account_id:
+                counterpart_account_id = partner.receivable_account_id
+            elif payment.partner_type != 'customer' and partner.payable_account_id:
+                 counterpart_account_id = partner.payable_account_id
+
+    # 3. Fallback: Default Accounts
+    if not counterpart_account_id:
+        if payment.partner_type == 'customer':
+            acc = ensure_default_account(db, tenant_id, '106001', 'Trade Receivables', 'receivable')
+            counterpart_account_id = acc.id
+        else: # supplier
+            acc = ensure_default_account(db, tenant_id, '205001', 'Trade Payables', 'payable')
+            counterpart_account_id = acc.id
     
     if not counterpart_account_id:
          raise ValueError("Could not determine partner account (System Error)")
 
     # 3. Create Payment Record
-    payment_data = payment.model_dump()
+    payment_data = payment.dict(exclude_unset=True) # Use dict() instead of model_dump for compatibility if needed, or stick to model_dump
+    if hasattr(payment, 'model_dump'):
+        payment_data = payment.model_dump()
+    
     # Remove fields not in AccountPayment model
     if 'invoice_id' in payment_data:
         del payment_data['invoice_id']
@@ -476,6 +505,7 @@ def create_payment(db: Session, tenant_id: UUID, payment: schemas.PaymentCreate)
     
     db.commit()
     db.refresh(db_payment)
+    return db_payment
 
     # 6. Reconcile with Invoice (Update Invoice Status)
     if payment.invoice_id:
@@ -535,44 +565,84 @@ def create_payment(db: Session, tenant_id: UUID, payment: schemas.PaymentCreate)
 # ========== Reports ==========
 
 def get_balance_sheet(db: Session, tenant_id: UUID, as_of_date: date) -> schemas.BalanceSheetReport:
-    """Generate Balance Sheet report"""
-    # Get posted move lines up to date
-    lines = db.query(
-        AccountAccount.code,
-        AccountAccount.name,
-        func.sum(AccountMoveLine.debit - AccountMoveLine.credit).label('balance')
-    ).join(AccountMoveLine, AccountAccount.id == AccountMoveLine.account_id
-    ).join(AccountMove, AccountMoveLine.move_id == AccountMove.id
-    ).filter(
-        AccountMove.tenant_id == tenant_id,
-        AccountMove.state == "posted",
-        AccountMove.date <= as_of_date
-    ).group_by(AccountAccount.code, AccountAccount.name
-    ).order_by(AccountAccount.code).all()
+    """
+    Generate Balance Sheet report - IFRS Compliant
+    
+    Data is derived from Trial Balance for consistency.
+    Balance Sheet equation: Assets = Liabilities + Equity
+    
+    Account Classification (Egyptian Accounting Standards):
+    - 1xx: Assets (Debit Normal Balance)
+    - 2xx: Liabilities & Equity (Credit Normal Balance)
+    - 3xx: Expenses (flows to Retained Earnings)
+    - 4xx: Revenue (flows to Retained Earnings)
+    """
+    # Get Trial Balance data (from beginning of time to as_of_date)
+    # Using a very early date to capture all historical transactions
+    from datetime import date as date_type
+    epoch_start = date_type(2000, 1, 1)
+    
+    trial_balance = get_trial_balance(db, tenant_id, epoch_start, as_of_date)
+    
+    # Also need name_ar - fetch from database
+    accounts_ar = {
+        acc.code: acc.name_ar 
+        for acc in db.query(AccountAccount).filter(AccountAccount.tenant_id == tenant_id).all()
+    }
     
     assets = []
     liabilities = []
     equity = []
+    net_income = 0.0  # Revenue - Expenses
     
-    for line in lines:
-        balance = float(line.balance or 0)
+    for line in trial_balance.lines:
+        code = line.account_code
+        name = line.account_name
+        name_ar = accounts_ar.get(code)
+        ending = line.ending_balance
         
-        # Invert sign for Liability/Equity so they show as positive
-        if line.code.startswith('2'):
-             balance = -balance
-
-        entry = schemas.BalanceSheetLine(
-            account_code=line.code,
-            account_name=line.name,
-            balance=balance
-        )
-        if line.code.startswith('1'):
-            assets.append(entry)
-        elif line.code.startswith('2'):
-            if line.code.startswith('201') or line.code.startswith('204'):
-                equity.append(entry)
+        if code.startswith('1'):
+            # Assets - show as positive (debit balance is positive)
+            assets.append(schemas.BalanceSheetLine(
+                account_code=code,
+                account_name=name,
+                account_name_ar=name_ar,
+                balance=ending  # Debit balance shown as positive
+            ))
+        elif code.startswith('2'):
+            # Liabilities & Equity - show as positive (credit balance is negative in TB, invert)
+            balance = -ending  # Invert sign for credit-normal accounts
+            
+            # Egyptian: 201-204 typically equity, 205+ typically liabilities
+            if code.startswith(('201', '202', '203', '204')):
+                equity.append(schemas.BalanceSheetLine(
+                    account_code=code,
+                    account_name=name,
+                    account_name_ar=name_ar,
+                    balance=balance
+                ))
             else:
-                liabilities.append(entry)
+                liabilities.append(schemas.BalanceSheetLine(
+                    account_code=code,
+                    account_name=name,
+                    account_name_ar=name_ar,
+                    balance=balance
+                ))
+        elif code.startswith('3'):
+            # Expenses - flow to Retained Earnings (debit balance reduces RE)
+            net_income -= ending  # Subtract expenses
+        elif code.startswith('4'):
+            # Revenue - flow to Retained Earnings (credit balance increases RE)
+            net_income -= ending  # Double negative: TB shows credit as negative, so -(-) = +
+    
+    # Add Net P&L (Revenue - Expenses) to Equity section
+    if abs(net_income) > 0.01:
+        equity.append(schemas.BalanceSheetLine(
+            account_code="P&L",
+            account_name="Net Profit & Loss",
+            account_name_ar="صافي الربح والخسارة",
+            balance=net_income
+        ))
     
     return schemas.BalanceSheetReport(
         as_of_date=as_of_date,
@@ -583,6 +653,9 @@ def get_balance_sheet(db: Session, tenant_id: UUID, as_of_date: date) -> schemas
         total_liabilities=sum(l.balance for l in liabilities),
         total_equity=sum(e.balance for e in equity)
     )
+
+
+
 
 
 def get_profit_loss(db: Session, tenant_id: UUID, from_date: date, to_date: date) -> schemas.ProfitLossReport:
@@ -673,6 +746,7 @@ def get_trial_balance(db: Session, tenant_id: UUID, from_date: date, to_date: da
     all_codes = set(initial_map.keys()) | set(period_map.keys())
     
     lines = []
+    total_audit_balance = 0.0 # Strictly signed balance (Dr - Cr) for validation
     
     for code in sorted(all_codes):
         # We need name even if only in initial_map. Ideally we query all accounts, but for efficiency we can just grab name from period_map or fetch if missing.
@@ -685,11 +759,13 @@ def get_trial_balance(db: Session, tenant_id: UUID, from_date: date, to_date: da
         debit = period_data['debit']
         credit = period_data['credit']
         
-        # Normal Balance Rule for Trial Balance ending balance
-        if code.startswith(('2', '4')):
-            ending = initial + credit - debit
-        else:
-            ending = initial + debit - credit
+        # Calculate signed ending balance for audit (Dr +)
+        signed_ending = initial + debit - credit
+        total_audit_balance += signed_ending
+
+        # Ending Balance: Use consistent formula (Debit - Credit)
+        # Positive = Net Debit Balance, Negative = Net Credit Balance
+        ending = initial + debit - credit
         
         # If name is unknown (only initial balance), fetch it
         name = period_data['name']
@@ -716,9 +792,8 @@ def get_trial_balance(db: Session, tenant_id: UUID, from_date: date, to_date: da
     total_credit = sum(l.credit for l in lines)
     total_ending = sum(l.ending_balance for l in lines)
     
-    is_balanced = abs(total_debit - total_credit) < 0.01 and abs(total_ending) < 0.01 # Ending should be near zero for TB if all accounts included? 
-    # Actually Total Debits must equal Total Credits. 
-    # And total ending balance of ALL accounts (Assets + Liab + Equity + Rev - Exp) should be zero.
+    # is_balanced: Total Debits must equal Total Credits (Period) AND Net Audit Balance should be zero (Accounting Equation)
+    is_balanced = abs(total_debit - total_credit) < 0.01 and abs(total_audit_balance) < 0.01
     
     return schemas.TrialBalanceReport(
         from_date=from_date,
@@ -1126,11 +1201,39 @@ def seed_taxes(db: Session, tenant_id: UUID):
     return {"message": "Egyptian tax rules created", "count": count}
 
 
+
+def ensure_default_account(db: Session, tenant_id: UUID, code: str, name: str, account_type: str):
+    """
+    Ensure a specific default account exists.
+    Used for seeding journals (Bank, Cash) linked to accounts.
+    """
+    acc = get_account_by_code(db, tenant_id, code)
+    if acc:
+        return acc
+        
+    # Get parent if possible (first 3 chars)
+    parent_code = code[:3]
+    parent_id = None
+    parent = get_account_by_code(db, tenant_id, parent_code)
+    if parent:
+        parent_id = parent.id
+        
+    print(f"Creating default account {code} - {name}")
+    new_acc = schemas.AccountCreate(
+        code=code,
+        name=name,
+        account_type=account_type,
+        parent_id=parent_id,
+        reconcile=(account_type in ['liquidity', 'receivable', 'payable']),
+        currency="EGP"
+    )
+    return create_account(db, tenant_id, new_acc)
+
+
 def seed_journals(db: Session, tenant_id: UUID):
     """Seed standard journals with default accounts"""
     existing = get_journals(db, tenant_id)
-    if existing:
-        return {"message": "Journals already exist", "count": len(existing)}
+    existing_codes = {j.code for j in existing}
     
     # Mapping of journal code to account code
     journal_configs = [
@@ -1143,6 +1246,8 @@ def seed_journals(db: Session, tenant_id: UUID):
     
     count = 0
     for config in journal_configs:
+        if config["code"] in existing_codes:
+            continue
         try:
             acc_id = None
             if "acc_code" in config:
@@ -1153,7 +1258,7 @@ def seed_journals(db: Session, tenant_id: UUID):
             # Create Journal
             journal = schemas.JournalCreate(
                 name=config["name"],
-                type=config["journal_type"],
+                journal_type=config["journal_type"],
                 code=config["code"],
                 default_debit_account_id=acc_id,
                 default_credit_account_id=acc_id,
@@ -1162,7 +1267,10 @@ def seed_journals(db: Session, tenant_id: UUID):
             create_journal(db, tenant_id, journal)
             count += 1
         except Exception as e:
-            print(f"Error seeding journal {config['name']}: {e}")
+            msg = f"Error seeding journal {config['name']}: {e}\n"
+            print(msg)
+            with open("c:/Users/Elsayed3d/Desktop/crm/backend/seed_debug.log", "a") as f:
+                f.write(msg)
             
     return {"message": "Standard journals created", "count": count}
 

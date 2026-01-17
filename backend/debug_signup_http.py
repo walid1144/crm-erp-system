@@ -47,7 +47,7 @@ def run_test():
     print("\n2. Requesting Register User...")
     user_payload = {
         "tenant_id": tenant_id,
-        "email": f"debug_{int(time.time())}@test.com",
+        "email": "debug_pay3@test.com",
         "password": "password123"
     }
     

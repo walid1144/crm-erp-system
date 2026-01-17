@@ -327,12 +327,16 @@ const FinancialReports = ({ token, defaultTab = 'balance-sheet', initialAccountI
                                             </h3>
                                             {reportData.assets.map((item, idx) => (
                                                 <div key={idx} className="flex justify-between py-1">
-                                                    <span className="text-gray-700">{item.account_code} {item.account_name}</span>
+                                                    <span className="text-gray-700">
+                                                        {item.account_code} {item.account_name}
+                                                        {item.account_name_ar && <span className="text-gray-500 mr-1" dir="rtl"> - {item.account_name_ar}</span>}
+                                                    </span>
                                                     <span className={`font-medium ${getBalanceClass(item.balance)}`}>{formatCurrency(item.balance)}</span>
                                                 </div>
                                             ))}
+
                                             <div className="flex justify-between py-2 border-t mt-2 font-bold">
-                                                <span>Total Assets</span>
+                                                <span>Total Assets (إجمالي الأصول)</span>
                                                 <span className={`font-bold ${getBalanceClass(reportData.total_assets, 'text-blue-600')}`}>{formatCurrency(reportData.total_assets)}</span>
                                             </div>
                                         </div>
@@ -342,24 +346,30 @@ const FinancialReports = ({ token, defaultTab = 'balance-sheet', initialAccountI
                                                 Liabilities & Equity (الخصوم وحقوق الملكية)
                                             </h3>
 
-                                            <h4 className="font-medium text-gray-600 mt-4 mb-2">Liabilities</h4>
+                                            <h4 className="font-medium text-gray-600 mt-4 mb-2">Liabilities (الخصوم)</h4>
                                             {reportData.liabilities.map((item, idx) => (
                                                 <div key={idx} className="flex justify-between py-1">
-                                                    <span className="text-gray-700">{item.account_code} {item.account_name}</span>
+                                                    <span className="text-gray-700">
+                                                        {item.account_code} {item.account_name}
+                                                        {item.account_name_ar && <span className="text-gray-500 mr-1" dir="rtl"> - {item.account_name_ar}</span>}
+                                                    </span>
                                                     <span className={`font-medium ${getBalanceClass(item.balance)}`}>{formatCurrency(item.balance)}</span>
                                                 </div>
                                             ))}
 
-                                            <h4 className="font-medium text-gray-600 mt-4 mb-2">Equity</h4>
+                                            <h4 className="font-medium text-gray-600 mt-4 mb-2">Equity (حقوق الملكية)</h4>
                                             {reportData.equity.map((item, idx) => (
                                                 <div key={idx} className="flex justify-between py-1">
-                                                    <span className="text-gray-700">{item.account_code} {item.account_name}</span>
+                                                    <span className="text-gray-700">
+                                                        {item.account_code} {item.account_name}
+                                                        {item.account_name_ar && <span className="text-gray-500 mr-1" dir="rtl"> - {item.account_name_ar}</span>}
+                                                    </span>
                                                     <span className={`font-medium ${getBalanceClass(item.balance)}`}>{formatCurrency(item.balance)}</span>
                                                 </div>
                                             ))}
 
                                             <div className="flex justify-between py-2 border-t mt-2 font-bold">
-                                                <span>Total Liabilities & Equity</span>
+                                                <span>Total Liabilities & Equity (إجمالي الخصوم وحقوق الملكية)</span>
                                                 <span className={`font-bold ${getBalanceClass(reportData.total_liabilities + reportData.total_equity, 'text-blue-600')}`}>
                                                     {formatCurrency(reportData.total_liabilities + reportData.total_equity)}
                                                 </span>

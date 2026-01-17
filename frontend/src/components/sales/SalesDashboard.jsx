@@ -33,18 +33,25 @@ const SalesDashboard = ({ token, onCreateClick }) => {
         loadContacts();
     }, [token]);
 
-    const handleConfirm = async (orderId) => {
-        if (!window.confirm("Confirm this order?")) return;
+    const handleConfirm = async (e, orderId) => {
+        e.preventDefault();
+        console.log(`[SalesDashboard] Clicked Confirm for ${orderId}`);
+        // if (!window.confirm("Confirm this order?")) return;
         try {
+            console.log("[SalesDashboard] Sending API Request...");
             await confirmSalesOrder(token, orderId);
+            console.log("[SalesDashboard] Success. Refreshing...");
             loadOrders();
         } catch (err) {
+            console.error("[SalesDashboard] Failed:", err);
             alert("Failed to confirm order: " + err.message);
         }
     };
 
-    const handleCreateInvoice = async (orderId) => {
-        if (!window.confirm("Create Invoice for this order?")) return;
+    const handleCreateInvoice = async (e, orderId) => {
+        e.preventDefault();
+        // if (!window.confirm("Create Invoice for this order?")) return;
+        console.log(`[SalesDashboard] Creating Invoice for ${orderId}`);
         try {
             const move = await createInvoiceFromOrder(token, orderId);
 
@@ -135,17 +142,17 @@ const SalesDashboard = ({ token, onCreateClick }) => {
                                 <td className="p-4 font-medium">${order.amount_total.toFixed(2)}</td>
                                 <td className="p-4 text-gray-500">{new Date(order.created_at).toLocaleDateString()}</td>
                                 <td className="p-4 space-x-2">
-                                    {order.state === 'draft' && (
-                                        <button
-                                            onClick={() => handleConfirm(order.id)}
-                                            className="text-green-600 hover:text-green-800 text-sm font-medium"
-                                        >
-                                            Confirm
-                                        </button>
-                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleConfirm(e, order.id)}
+                                        className="text-green-600 hover:text-green-800 text-sm font-medium"
+                                    >
+                                        Confirm
+                                    </button>
                                     {order.state === 'sale' && order.invoice_status !== 'invoiced' && (
                                         <button
-                                            onClick={() => handleCreateInvoice(order.id)}
+                                            type="button"
+                                            onClick={(e) => handleCreateInvoice(e, order.id)}
                                             className="text-purple-600 hover:text-purple-800 text-sm font-medium"
                                         >
                                             Create Invoice
