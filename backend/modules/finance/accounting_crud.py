@@ -1070,32 +1070,117 @@ def seed_coa(db: Session, tenant_id: UUID):
         )
         created = create_account(db, tenant_id, account)
         code_to_id[acc_data["code"]] = created.id
-    
-    # --- Auto-Seed Journals ---
-    # 1. Cash Journal
-    cash_acc_id = code_to_id.get("108001")
-    if cash_acc_id:
-        cash_journal = schemas.JournalCreate(
-            name="Cash Operations",
-            name_ar="العمليات النقدية",
-            code="CSH1",
-            journal_type="cash",
-            default_debit_account_id=cash_acc_id,
-            default_credit_account_id=cash_acc_id
+        # Check if parent exists (if provided)
+        parent_id = None
+        if "parent_code" in acc_data:
+            parent = get_account_by_code(db, tenant_id, acc_data["parent_code"])
+            if parent:
+                parent_id = parent.id
+            del acc_data["parent_code"]
+            
+        acc = schemas.AccountCreate(
+            parent_id=parent_id,
+            **acc_data
         )
-        create_journal(db, tenant_id, cash_journal)
+        try:
+             # Check if exists by code
+            if not get_account_by_code(db, tenant_id, acc.code):
+                create_account(db, tenant_id, acc)
+        except Exception as e:
+            print(f"Error seeding account {acc_data['code']}: {e}")
 
-    # 2. Bank Journal
-    bank_acc_id = code_to_id.get("108002")
-    if bank_acc_id:
-        bank_journal = schemas.JournalCreate(
-            name="Bank - CIB",
-            name_ar="البنك التجاري الدولي",
-            code="BNK1",
-            journal_type="bank",
-            default_debit_account_id=bank_acc_id,
-            default_credit_account_id=bank_acc_id
-        )
-        create_journal(db, tenant_id, bank_journal)
+    return {"message": "Egyptian Chart of Accounts created", "count": len(accounts)}
+
+
+def seed_taxes(db: Session, tenant_id: UUID):
+    """Seed Egyptian standard tax rules"""
+    # Check if already seeded
+    existing = get_taxes(db, tenant_id)
+    if existing:
+        return {"message": "Taxes already exist", "count": len(existing)}
     
-    return {"message": "Egyptian Chart of Accounts and Journals created", "count": len(accounts)}
+    taxes = [
+        # VAT
+        {"name": "VAT 14%", "name_ar": "ضريبة القيمة المضافة 14%", "amount": 14.0, "type_tax_use": "sale", "sequence": 10},
+        {"name": "VAT 14% (Purchase)", "name_ar": "ضريبة القيمة المضافة 14% (مشتريات)", "amount": 14.0, "type_tax_use": "purchase", "sequence": 10},
+        {"name": "VAT 0% (Export)", "name_ar": "ضريبة القيمة المضافة 0% (صادرات)", "amount": 0.0, "type_tax_use": "sale", "sequence": 10},
+        {"name": "VAT Exempt", "name_ar": "معفى من الضريبة", "amount": 0.0, "type_tax_use": "none", "sequence": 10},
+        
+        # WHT (Negative = deducted from payment)
+        {"name": "WHT 1% (Services)", "name_ar": "خصم 1% (خدمات)", "amount": -1.0, "type_tax_use": "purchase", "sequence": 20},
+        {"name": "WHT 3% (Consultancy)", "name_ar": "خصم 3% (استشارات)", "amount": -3.0, "type_tax_use": "purchase", "sequence": 20},
+        
+        # Table Tax (applied before VAT)
+        {"name": "Table Tax 5%", "name_ar": "ضريبة الجدول 5%", "amount": 5.0, "type_tax_use": "sale", "sequence": 5, "include_base_amount": True},
+    ]
+    
+    count = 0
+    for tax_data in taxes:
+        try:
+            tax = schemas.TaxCreate(**tax_data)
+            create_tax(db, tenant_id, tax)
+            count += 1
+        except Exception as e:
+            print(f"Error seeding tax {tax_data['name']}: {e}")
+            
+    return {"message": "Egyptian tax rules created", "count": count}
+
+
+def seed_journals(db: Session, tenant_id: UUID):
+    """Seed standard journals with default accounts"""
+    existing = get_journals(db, tenant_id)
+    if existing:
+        return {"message": "Journals already exist", "count": len(existing)}
+    
+    # Mapping of journal code to account code
+    journal_configs = [
+        {"name": "Sales Journal", "name_ar": "يومية المبيعات", "code": "SAL", "journal_type": "sale"},
+        {"name": "Purchase Journal", "name_ar": "يومية المشتريات", "code": "PUR", "journal_type": "purchase"},
+        {"name": "Bank Journal", "name_ar": "يومية البنك", "code": "BNK", "journal_type": "bank", "acc_code": "108002", "acc_name": "Bank - EGP", "acc_type": "liquidity"},
+        {"name": "Cash Journal", "name_ar": "يومية الخزينة", "code": "CSH", "journal_type": "cash", "acc_code": "108001", "acc_name": "Cash on Hand", "acc_type": "liquidity"},
+        {"name": "Miscellaneous", "name_ar": "يومية متنوعة", "code": "MISC", "journal_type": "general"},
+    ]
+    
+    count = 0
+    for config in journal_configs:
+        try:
+            acc_id = None
+            if "acc_code" in config:
+                # Ensure the linked account exists
+                acc = ensure_default_account(db, tenant_id, config["acc_code"], config["acc_name"], config["acc_type"])
+                acc_id = acc.id
+                
+            # Create Journal
+            journal = schemas.JournalCreate(
+                name=config["name"],
+                type=config["journal_type"],
+                code=config["code"],
+                default_debit_account_id=acc_id,
+                default_credit_account_id=acc_id,
+                currency="EGP"
+            )
+            create_journal(db, tenant_id, journal)
+            count += 1
+        except Exception as e:
+            print(f"Error seeding journal {config['name']}: {e}")
+            
+    return {"message": "Standard journals created", "count": count}
+
+
+def seed_initial_data(db: Session, tenant_id: UUID):
+    """
+    Master function to seed all accounting data for a new tenant.
+    Called when a new tenant/business is created.
+    """
+    print(f"Seeding accounting data for new tenant {tenant_id}...")
+    
+    # 1. Chart of Accounts
+    seed_coa(db, tenant_id)
+    
+    # 2. Taxes
+    seed_taxes(db, tenant_id)
+    
+    # 3. Journals (depends on Accounts)
+    seed_journals(db, tenant_id)
+    
+    print(f"Accounting seeding completed for tenant {tenant_id}")

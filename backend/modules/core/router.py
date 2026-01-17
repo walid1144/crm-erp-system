@@ -8,7 +8,7 @@ import shutil
 
 router = APIRouter(tags=["Core"])
 
-@router.post("/tenants/")
+@router.post("/tenants/", response_model=schemas.TenantResponse)
 def create_tenant(tenant: schemas.TenantCreate, db: Session = Depends(get_db)):
     return crud.create_tenant(db=db, name=tenant.name, plan=tenant.plan)
 
@@ -40,13 +40,13 @@ async def update_branding(
 def read_users(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     return crud.get_users(db=db, tenant_id=current_user.tenant_id)
 
-@router.post("/users/")
+@router.post("/users/", response_model=schemas.UserResponse)
 def create_user(user: schemas.UserCreate, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     if current_user.role != "admin": 
          raise HTTPException(status_code=403, detail="Not authorized")
     return crud.create_user(db=db, tenant_id=current_user.tenant_id, email=user.email, password=user.password, role=user.role)
 
-@router.post("/register")
+@router.post("/register", response_model=schemas.UserResponse)
 def register_user(user: schemas.UserRegister, db: Session = Depends(get_db)):
     return crud.create_user(db=db, tenant_id=user.tenant_id, email=user.email, password=user.password, role="admin")
 

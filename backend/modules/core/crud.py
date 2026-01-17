@@ -7,6 +7,14 @@ def create_tenant(db: Session, name: str, plan: str = "basic"):
     db.add(db_tenant)
     db.commit()
     db.refresh(db_tenant)
+    
+    # Auto-seed Accounting Data (COA, Taxes, Journals)
+    try:
+        from modules.finance import accounting_crud
+        accounting_crud.seed_initial_data(db, db_tenant.id)
+    except Exception as e:
+        print(f"Error auto-seeding accounting data for tenant {db_tenant.id}: {e}")
+        
     return db_tenant
 
 def update_tenant_branding(db: Session, tenant_id, logo_url: str = None, brand_color: str = None):
